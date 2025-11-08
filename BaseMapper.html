@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sylo — Grille Clash (fond + pixelisation)</title>
+    <style>
+      :root {
+        --bg: #0b1220;
+        --accent: #22d3ee;
+        --accent-2: #a78bfa;
+        --text: #e5e7eb;
+        --muted: #9ca3af;
+        --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        font-family: Inter, Segoe UI, Roboto, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .app {
+        display: grid;
+        grid-template-rows: auto 1fr;
+        height: 100%;
+      }
+      header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: rgba(16, 24, 39, 0.85);
+        backdrop-filter: blur(8px);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        box-shadow: var(--shadow);
+      }
+      .brand h1 {
+        font-size: 16px;
+        margin: 0;
+        letter-spacing: 0.3px;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .chip,
+      .btn {
+        font-size: 12px;
+        padding: 8px 12px;
+        border: none;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .btn {
+        border-radius: 12px;
+        cursor: pointer;
+        transition: 0.15s ease;
+      }
+      .btn:hover {
+        background: rgba(255, 255, 255, 0.15);
+      }
+      label.file {
+        cursor: pointer;
+      }
+
+      #stage-wrap {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.02);
+        cursor: grab;
+      }
+      #stage-wrap.grabbing,
+      body.panning,
+      body.panning * {
+        cursor: grabbing !important;
+      }
+      #stage {
+        touch-action: none;
+        user-select: none;
+        background: #0b1220;
+      }
+
+      .tile {
+        fill: rgba(255, 255, 255, 0.2);
+        stroke: #9aa0a6;
+        stroke-width: 1;
+        cursor: pointer;
+        transition: fill 0.12s;
+      }
+      .tile:hover {
+        fill: rgba(255, 255, 255, 0.35);
+      }
+      .tile.black {
+        fill: #0f172a;
+      }
+
+      .legend {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .copyright {
+        position: fixed;
+        bottom: 8px;
+        right: 12px;
+        font-size: 12px;
+        color: #c7c9d1;
+        opacity: 0.7;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      /* Visibilité conditionnelle */
+      #decorImage {
+        display: none;
+        opacity: 0;
+        transition: opacity 0.25s ease;
+      }
+      body.theme-coc #decorImage {
+        display: block;
+        opacity: 1;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <header>
+        <div class="brand">
+          <div class="logo"></div>
+          <h1>Sylo — BaseMapper</h1>
+        </div>
+        <div class="controls">
+          <button id="toggleTheme" class="btn">🏰 Mise en situation</button>
+
+          <span class="chip">
+            Pixeliser:
+            <label class="file"
+              >🖼️ Importer
+              <input id="imgInput" type="file" accept="image/*" hidden
+            /></label>
+          </span>
+          <span class="chip"
+            >Seuil
+            <input
+              id="thresh"
+              type="range"
+              min="0"
+              max="255"
+              step="1"
+              value="140"
+              style="width: 160px"
+            />
+          </span>
+          <button id="applyImg" class="btn">✨ Appliquer sur la grille</button>
+
+          <button id="reset" class="btn">🧹 Effacer cases</button>
+          <span class="chip">● <span id="counterVal">0</span> cases</span>
+
+          <span class="legend"
+            >clic gauche = peindre • clic droit = effacer • Shift+clic =
+            déplacer • molette = zoom</span
+          >
+        </div>
+      </header>
+
+      <main id="stage-wrap">
+        <svg
+          id="stage"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="xMidYMid meet"
+        ></svg>
+      </main>
+    </div>
+    <div class="copyright">© Sylo — Tous droits réservés</div>
+
+    <script>
+      /* ====== Décor ====== */
+      const BG_SRC =
+        "https://clashofclans-baselinks.com/wp-content/uploads/2025/05/pixel-scenery-in-clash-of-clans.webp";
+
+      /* ====== Paramètres ====== */
+      let SIZE = 44;
+      let TILE_W = 35,
+        TILE_H = 26.25;
+      const BG_OFFSET = { x: -15, y: 65 };
+
+      /* ====== Références ====== */
+      const stage = document.getElementById("stage");
+      const stageWrap = document.getElementById("stage-wrap");
+      const toggleThemeBtn = document.getElementById("toggleTheme");
+      const resetBtn = document.getElementById("reset");
+      const counterVal = document.getElementById("counterVal");
+      const imgInput = document.getElementById("imgInput");
+      const threshInput = document.getElementById("thresh");
+      const applyImgBtn = document.getElementById("applyImg");
+
+      /* ====== États ====== */
+      let isDrawing = false,
+        eraseMode = false;
+      const pan = { active: false, x: 0, y: 0, lastX: 0, lastY: 0 };
+      const zoom = { s: 1, min: 0.4, max: 3 };
+      let themeOn = false;
+      let loadedImageBitmap = null;
+
+      /* ====== Utils ====== */
+      stage.addEventListener("contextmenu", (e) => e.preventDefault());
+      function makeDiamondPoints(cx, cy, w, h) {
+        return [
+          `${cx},${cy - h / 2}`,
+          `${cx + w / 2},${cy}`,
+          `${cx},${cy + h / 2}`,
+          `${cx - w / 2},${cy}`,
+        ].join(" ");
+      }
+      function updateCounter() {
+        counterVal.textContent = stage.querySelectorAll(".tile.black").length;
+      }
+      function clearGrid() {
+        stage
+          .querySelectorAll(".tile.black")
+          .forEach((t) => t.classList.remove("black"));
+        updateCounter();
+      }
+      function clamp(v, a, b) {
+        return Math.max(a, Math.min(b, v));
+      }
+
+      /* écran -> coords SVG */
+      function clientToSvg(clientX, clientY) {
+        const pt = stage.createSVGPoint();
+        pt.x = clientX;
+        pt.y = clientY;
+        const inv = stage.getScreenCTM().inverse();
+        return pt.matrixTransform(inv);
+      }
+      function applyTransform() {
+        const gPan = document.getElementById("gPan");
+        if (!gPan) return;
+        gPan.setAttribute(
+          "transform",
+          `translate(${pan.x},${pan.y}) scale(${zoom.s})`
+        );
+      }
+
+      /* ====== Pinceau / Effaceur ====== */
+      function attachTileHandlers(poly) {
+        poly.addEventListener("mousedown", (e) => {
+          if (e.button === 0 && !e.shiftKey) {
+            isDrawing = true;
+            eraseMode = false;
+            poly.classList.add("black");
+            updateCounter();
+          } else if (e.button === 2) {
+            isDrawing = true;
+            eraseMode = true;
+            poly.classList.remove("black");
+            updateCounter();
+          }
+        });
+        poly.addEventListener("mouseenter", () => {
+          if (!isDrawing) return;
+          if (eraseMode) poly.classList.remove("black");
+          else poly.classList.add("black");
+          updateCounter();
+        });
+      }
+      document.addEventListener("mouseup", () => {
+        isDrawing = false;
+      });
+      stage.addEventListener("mouseleave", () => {
+        isDrawing = false;
+      });
+
+      /* ====== Pan/Zoom ====== */
+      stage.addEventListener("mousedown", (e) => {
+        if (e.button === 0 && e.shiftKey) {
+          pan.active = true;
+          pan.lastX = e.clientX;
+          pan.lastY = e.clientY;
+          stageWrap.classList.add("grabbing");
+          document.body.classList.add("panning");
+        }
+      });
+      document.addEventListener("mousemove", (e) => {
+        if (!pan.active) return;
+        const p1 = clientToSvg(pan.lastX, pan.lastY);
+        const p2 = clientToSvg(e.clientX, e.clientY);
+        pan.x += p2.x - p1.x;
+        pan.y += p2.y - p1.y;
+        pan.lastX = e.clientX;
+        pan.lastY = e.clientY;
+        applyTransform();
+      });
+      document.addEventListener("mouseup", () => {
+        if (pan.active) {
+          stageWrap.classList.remove("grabbing");
+          document.body.classList.remove("panning");
+        }
+        pan.active = false;
+      });
+      stageWrap.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          const dir = e.deltaY < 0 ? 1 : -1,
+            factor = dir > 0 ? 1.1 : 0.9;
+          const newS = clamp(zoom.s * factor, zoom.min, zoom.max);
+          if (newS === zoom.s) return;
+          const before = clientToSvg(e.clientX, e.clientY);
+          zoom.s = newS;
+          applyTransform();
+          const after = clientToSvg(e.clientX, e.clientY);
+          pan.x += after.x - before.x;
+          pan.y += after.y - before.y;
+          applyTransform();
+        },
+        { passive: false }
+      );
+
+      /* ====== Couches dans gPan ====== */
+      function ensureLayers() {
+        if (!stage.querySelector("#gPan")) {
+          const gPan = document.createElementNS(stage.namespaceURI, "g");
+          gPan.id = "gPan";
+          stage.appendChild(gPan);
+          const gDecor = document.createElementNS(stage.namespaceURI, "g");
+          gDecor.id = "decor";
+          gPan.appendChild(gDecor);
+          const gGrid = document.createElementNS(stage.namespaceURI, "g");
+          gGrid.id = "grid";
+          gPan.appendChild(gGrid);
+
+          const decorImg = document.createElementNS(
+            stage.namespaceURI,
+            "image"
+          );
+          decorImg.id = "decorImage";
+          decorImg.setAttribute("preserveAspectRatio", "xMidYMid slice");
+          gDecor.appendChild(decorImg);
+        }
+      }
+
+      /* Taille du décor autour de la grille */
+      function sizeImagesAroundGrid() {
+        const gGrid = document.getElementById("grid");
+        const bbox = gGrid.getBBox();
+        const pad = 200;
+        const x = bbox.x - pad,
+          y = bbox.y - pad,
+          w = bbox.width + pad * 2,
+          h = bbox.height + pad * 2;
+        const decor = document.getElementById("decorImage");
+        if (decor) {
+          decor.setAttribute("x", x);
+          decor.setAttribute("y", y);
+          decor.setAttribute("width", w);
+          decor.setAttribute("height", h);
+          decor.setAttribute(
+            "transform",
+            `translate(${BG_OFFSET.x}, ${BG_OFFSET.y})`
+          );
+        }
+      }
+
+      /* ====== Génération de la grille ====== */
+      function computeCanvasSize(size, w, h, margin = 32) {
+        return {
+          width: size * w + (size * w) / 2 + margin * 2,
+          height: size * h + (size * h) / 2 + margin * 2,
+        };
+      }
+      function centerGrid(g, width, height) {
+        const tryCenter = (attempt = 1) => {
+          const bbox = g.getBBox();
+          if ((bbox.width === 0 || bbox.height === 0) && attempt < 3) {
+            requestAnimationFrame(() => tryCenter(attempt + 1));
+            return;
+          }
+          pan.x = (width - bbox.width) / 2 - bbox.x;
+          pan.y = (height - bbox.height) / 2 - bbox.y;
+          zoom.s = 1;
+          applyTransform();
+
+          const decor = document.getElementById("decorImage");
+          if (decor && BG_SRC) {
+            decor.setAttribute("href", BG_SRC);
+          }
+          sizeImagesAroundGrid();
+        };
+        tryCenter();
+      }
+      function generateGrid() {
+        while (stage.firstChild) stage.removeChild(stage.firstChild);
+        const { width, height } = computeCanvasSize(SIZE, TILE_W, TILE_H, 32);
+        stage.setAttribute("viewBox", `0 0 ${width} ${height}`);
+
+        ensureLayers();
+
+        const gGrid = document.getElementById("grid");
+        gGrid.innerHTML = "";
+        window.tilesMatrix = Array.from({ length: SIZE }, () =>
+          Array.from({ length: SIZE }, () => null)
+        );
+        for (let r = 0; r < SIZE; r++) {
+          for (let c = 0; c < SIZE; c++) {
+            const cx = (c - r) * (TILE_W / 2),
+              cy = (c + r) * (TILE_H / 2);
+            const poly = document.createElementNS(
+              stage.namespaceURI,
+              "polygon"
+            );
+            poly.setAttribute("class", "tile");
+            poly.setAttribute(
+              "points",
+              makeDiamondPoints(cx, cy, TILE_W, TILE_H)
+            );
+            attachTileHandlers(poly);
+            gGrid.appendChild(poly);
+            window.tilesMatrix[r][c] = poly;
+          }
+        }
+        zoom.s = 1;
+        pan.x = 0;
+        pan.y = 0;
+        applyTransform();
+        requestAnimationFrame(() => centerGrid(gGrid, width, height));
+        updateCounter();
+      }
+
+      /* ====== Pixelisation ====== */
+      imgInput.addEventListener("change", async (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const buf = await file.arrayBuffer();
+        loadedImageBitmap = await createImageBitmap(
+          new Blob([new Uint8Array(buf)], { type: file.type })
+        );
+        applyImgBtn.textContent = "✨ Appliquer (image chargée)";
+      });
+      function applyImageToGrid() {
+        if (!loadedImageBitmap) {
+          alert("Importe d'abord une image à pixeliser.");
+          return;
+        }
+        const SIZE_N = SIZE;
+        const cnv = document.createElement("canvas");
+        cnv.width = SIZE_N;
+        cnv.height = SIZE_N;
+        const ctx = cnv.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, SIZE_N, SIZE_N);
+        const iw = loadedImageBitmap.width,
+          ih = loadedImageBitmap.height;
+        const scale = Math.min(SIZE_N / iw, SIZE_N / ih);
+        const dw = Math.round(iw * scale),
+          dh = Math.round(ih * scale);
+        ctx.save();
+        ctx.translate(SIZE_N / 2, SIZE_N / 2);
+        ctx.rotate(-Math.PI / 4);
+        ctx.drawImage(loadedImageBitmap, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+
+        const threshold = parseInt(threshInput.value) || 140;
+        const imgData = ctx.getImageData(0, 0, SIZE_N, SIZE_N).data;
+        for (let r = 0; r < SIZE_N; r++) {
+          for (let c = 0; c < SIZE_N; c++) {
+            const idx = (r * SIZE_N + c) * 4;
+            const R = imgData[idx],
+              G = imgData[idx + 1],
+              B = imgData[idx + 2];
+            const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+            const tile = window.tilesMatrix?.[r]?.[c];
+            if (!tile) continue;
+            if (Y < threshold) tile.classList.add("black");
+            else tile.classList.remove("black");
+          }
+        }
+        updateCounter();
+      }
+      applyImgBtn.addEventListener("click", applyImageToGrid);
+
+      /* ====== Boutons ====== */
+      resetBtn.addEventListener("click", clearGrid);
+      toggleThemeBtn.addEventListener("click", () => {
+        themeOn = !themeOn;
+        document.body.classList.toggle("theme-coc", themeOn);
+      });
+
+      /* ====== Init ====== */
+      generateGrid();
+    </script>
+  </body>
+</html>
